@@ -1,5 +1,6 @@
 import { syncClock } from "../shared/clock.js";
 import * as be from "../shared/backend.js";
+import { roundExpId, participantNumber } from "../shared/rounds.js";
 
 const $ = (id) => document.getElementById(id);
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -211,6 +212,31 @@ const form = $("login-form");
 try { $("expId").value = localStorage.getItem("lastExpId") || ""; } catch { /* ignore */ }
 { const q = new URLSearchParams(location.search).get("exp"); if (q) $("expId").value = q; } // shareable ?exp=<id>
 
+// An experiment with "rounds" is done twice: the experimenter picks the round here, and the text follows from the
+// parity of the participant number (shared/rounds.js). The choice is never remembered: it is made each time.
+let roundsFor = null; // the experiment id whose rounds the choice shows
+const chosenRound = () => Number(form.querySelector('input[name="round"]:checked')?.value) || 0;
+function roundNote() {
+  const n = participantNumber($("pid").value.trim());
+  $("rounds-note").textContent = !$("pid").value.trim() ? "" : n === null ? "参加者IDの末尾に番号が必要です（例: P07）"
+    : `参加者番号 ${n}（${n % 2 ? "奇数" : "偶数"}）`;
+}
+let roundsTimer = 0;
+async function showRounds() {
+  const id = $("expId").value.trim();
+  let e = null;
+  if (ID_RE.test(id)) try { e = await be.getExperiment(id); } catch { /* offline: checked again on submit */ }
+  if (id !== $("expId").value.trim()) return; // typed on meanwhile
+  const has = !!(e && e.rounds);
+  if (has && roundsFor !== id) for (const r of form.querySelectorAll('input[name="round"]')) r.checked = false;
+  roundsFor = has ? id : null;
+  $("rounds").hidden = !has;
+  roundNote();
+}
+$("expId").addEventListener("input", () => { clearTimeout(roundsTimer); roundsTimer = setTimeout(showRounds, 300); });
+$("pid").addEventListener("input", roundNote);
+showRounds();
+
 form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const expId = $("expId").value.trim(), p = $("pid").value.trim();
@@ -222,16 +248,26 @@ form.addEventListener("submit", async (ev) => {
   try {
     exp = await be.getExperiment(expId);
     if (!exp) return fail("実験IDが見つかりません", "expId");
-    sessionId = await be.createSession(expId, p);
+    let sid = expId; // the experiment id the session is recorded under
+    if (exp.rounds) {
+      if ($("rounds").hidden) { roundsFor = expId; $("rounds").hidden = false; roundNote(); }
+      const round = chosenRound();
+      if (!round) return fail("1回目か2回目かを選んでください");
+      if (participantNumber(p) === null) return fail("参加者IDの末尾に番号が必要です（例: P07）", "pid");
+      sid = roundExpId(expId, exp, p, round);
+      exp = sid && await be.getExperiment(sid);
+      if (!exp) return fail("この回の課題文が見つかりません");
+    }
+    sessionId = await be.createSession(sid, p);
     if (tauri) {
-      localMeta = { sessionId, expId, participantId: p, createdAt: pageNow(), startedAt: null, endedAt: null, sourceText: exp.text, finalText: null, userAgent: navigator.userAgent, backend: be.MODE, syncs: [] };
+      localMeta = { sessionId, expId: sid, participantId: p, ...(exp.round ? { round: exp.round, order: exp.orderOf } : {}), createdAt: pageNow(), startedAt: null, endedAt: null, sourceText: exp.text, finalText: null, userAgent: navigator.userAgent, backend: be.MODE, syncs: [] };
       saveLocalMeta({});
     }
     // hold the session lock for the page lifetime so other tabs' recovery never drains our queue
     if (navigator.locks) navigator.locks.request("session:" + sessionId, () => new Promise(() => {}));
     pid = p;
     try { localStorage.setItem("lastExpId", expId); } catch { /* ignore */ }
-    $("ready-title").textContent = exp.title;
+    $("ready-title").textContent = (exp.round ? `${exp.round}回目 · ` : "") + exp.title;
     show("s-ready");
     $("start-btn").focus();
   } catch {
@@ -281,8 +317,8 @@ $("start-btn").addEventListener("click", async () => {
     $("st-dot").className = "dot bad";
   }
   recording = true;
-  radar("start", { pageNow: pageNow() });
-  $("doc-title").textContent = exp.title;
+  radar("start", { pageNow: pageNow(), upload: exp.raw === true }); // an experiment with `raw` sends its radar frames to the server too
+  $("doc-title").textContent = (exp.round ? `${exp.round}回目 · ` : "") + exp.title;
   $("doc-pid").textContent = "参加者 " + pid;
   $("src").textContent = exp.text;
   $("st-lang").textContent = exp.lang || "";

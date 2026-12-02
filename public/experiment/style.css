@@ -29,6 +29,18 @@ body { overflow: hidden; }
 .btn:disabled { opacity: .5; cursor: default; }
 .btn.big { height: 44px; width: 100%; font-size: 15px; }
 #login-btn { width: 100%; margin-top: var(--s2); }
+.rounds { border: 0; padding: 0; margin: var(--s4) 0 0; }
+.rounds legend { color: var(--ink-2); padding: 0; margin-bottom: var(--s1); }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.card .seg label { margin: 0; color: var(--ink); }
+.seg input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.seg span {
+  display: grid; place-items: center; height: 36px; border: 1px solid var(--line); border-radius: var(--r);
+  font-size: 14px; cursor: pointer; background: var(--paper);
+}
+.seg input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rounds .small { margin: var(--s2) 0 0; min-height: 1em; }
 
 .instr { margin: 0 0 var(--s5); padding-left: var(--s5); color: var(--ink); line-height: 1.9; }
 .sync-line:empty, .err:empty { display: none; }

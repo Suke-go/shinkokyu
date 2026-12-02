@@ -24,6 +24,7 @@ jobs:
       - run: node server/test.js
       - run: node public/shared/clock.test.js
       - run: node public/shared/metrics.test.js
+      - run: node public/shared/rounds.test.js
       - run: node tools/build-pages.mjs _site
       - uses: actions/upload-pages-artifact@v3
         with:

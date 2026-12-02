@@ -2,6 +2,7 @@
 // (experiments from ../data, sessions in this browser's IndexedDB + bundled ../data/index.json).
 // "supabase" = Supabase PostgREST (plain fetch, see supabase/schema.sql); chosen when config.js has a url and no /api server answers.
 import { SUPABASE } from "./config.js";
+import { resolveExperiment } from "./rounds.js";
 
 const params = new URLSearchParams(location.search);
 const q = params.get("backend");
@@ -102,7 +103,8 @@ export async function getExperiment(expId) {
   }
   const all = await getJson(data("experiments.json")); // static + supabase: experiments live in the repo
   if (!all) throw new Error("experiments.json");
-  return Object.hasOwn(all, expId) ? { expId, ...all[expId] } : null;
+  const e = resolveExperiment(all, expId);
+  return e ? { expId, ...e } : null;
 }
 
 export async function createSession(expId, participantId) {
@@ -112,7 +114,7 @@ export async function createSession(expId, participantId) {
     return (await r.json()).sessionId;
   }
   const exp = await getExperiment(expId);
-  if (!exp) throw new Error("unknown experiment");
+  if (!exp || typeof exp.text !== "string") throw new Error("unknown experiment");
   if (MODE === "supabase") {
     const base = `${expId}_${participantId}_${stamp(Date.now())}`;
     for (let i = 1; i < 50; i++) {

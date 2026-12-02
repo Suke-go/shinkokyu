@@ -67,6 +67,12 @@ try {
   assert.ok(r.json.text.length > 200);
   assert.equal((await call('GET', '/api/experiments/nope')).status, 404);
   assert.equal((await call('GET', '/api/experiments/a%20b')).status, 400);
+  r = await call('GET', '/api/experiments/tenki-2-kyotsu2025'); // a round of a counterbalanced experiment
+  assert.equal(r.status, 200);
+  assert.equal(r.json.round, 2);
+  assert.ok(r.json.text.length > 3000);
+  assert.equal((await call('GET', '/api/experiments/tenki-3-kyotsu2025')).status, 404);
+  assert.equal((await call('POST', '/api/sessions', { expId: 'tenki', participantId: 'p1' })).status, 404); // the group has no text
 
   // session lifecycle
   assert.equal((await call('POST', '/api/sessions', { expId: 'demo-ja', participantId: 'a/b' })).status, 400);
