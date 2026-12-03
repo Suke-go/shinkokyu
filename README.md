@@ -7,12 +7,13 @@ node server/server.js          # http://127.0.0.1:8787  (LAN の別PCから使�
 ```
 
 - 被験者: http://127.0.0.1:8787/experiment/ → 実験ID（`demo-ja` / `demo-en`）と参加者IDで準備 → スタート（全画面＋時刻同期）→ 完了
-- 研究者: http://127.0.0.1:8787/dashboard/ → 速度(CPM)と停止率の2レーンのタイムライン。減速区間は帯で表示、ホバーでその時点の入力文、帯クリックでズーム
+- 研究者: http://127.0.0.1:8787/dashboard/ → 速度(CPM)と停止率の2レーンのタイムライン。レーダーのアプリで測ったセッションには、呼吸 1 回ごとの長さの段が加わり、ほかに例のない呼吸と、呼吸を数えられなかった区間に色がつく（[radar/README.md](radar/README.md) の `suspect.csv` と同じ規則）。減速区間は帯で表示、ホバーでその時点の入力文、帯クリックでズーム
 - 課題文: `server/experiments.json` を編集（再起動不要）
+- 2 回行う実験 `tenki`（共通テスト国語第 1 問の本文 2 つ）: 実験ID `tenki` を入れると「1回目 / 2回目」の選択が出る。課題文は参加者IDの末尾の番号の偶奇で決まる（奇数: 1 回目 2025 高岡、2 回目 2026 櫻井 / 偶数: 逆）。記録の実験IDは `tenki-<回>-<課題文>`（例 `tenki-1-kyotsu2025`）になり、セッションID・ダッシュボード・CSV・レーダーのファイル名にそのまま出る
 - ログ: `data/<sessionId>.json`（メタ・同期結果）と `data/<sessionId>.events.jsonl`（全キーイベント、ローカル時刻のまま。UTC 補正は解析時）
 - デモデータ: `node tools/make-demo.js`
 
-テスト: `node server/test.js` / `node public/shared/clock.test.js` / `node public/shared/metrics.test.js` / E2E `node tools/e2e.mjs <作業用フォルダ>`（Edge 必須）
+テスト: `node server/test.js` / `node public/shared/clock.test.js` / `node public/shared/metrics.test.js` / `node public/shared/rounds.test.js` / E2E `node tools/e2e.mjs <作業用フォルダ>`（Edge 必須）
 
 ## レーダー（非接触 心拍・呼吸）
 

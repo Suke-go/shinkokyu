@@ -16,6 +16,14 @@
     <input id="expId" name="expId" autocomplete="off" spellcheck="false" maxlength="64" required>
     <label for="pid">参加者ID</label>
     <input id="pid" name="pid" autocomplete="off" spellcheck="false" maxlength="64" required>
+    <fieldset class="rounds" id="rounds" hidden>
+      <legend>回</legend>
+      <div class="seg">
+        <label><input type="radio" name="round" value="1"><span>1回目</span></label>
+        <label><input type="radio" name="round" value="2"><span>2回目</span></label>
+      </div>
+      <p class="small" id="rounds-note"></p>
+    </fieldset>
     <p class="err" id="login-err" role="alert"></p>
     <button class="btn primary" id="login-btn" type="submit">準備する</button>
   </form>

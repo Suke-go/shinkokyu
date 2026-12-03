@@ -4,7 +4,7 @@
     python radar/vitals.py --belt   # the same alongside a radar capture, as radar_<UTC stamp>.belt.csv
 
 The Arduino prints "time_s,raw_value,..." lines at 115200 baud, 50 a second. Each is saved as "t,time_s,raw":
-local ms on arrival (the clock of the radar's frames), the Arduino's own clock, and A0 (0-1023).
+local ms on arrival (the clock of the radar's frames), the Arduino's own clock, and A0 (0-1023, with decimals if the sketch averages several readings).
 Opening the port restarts the Arduino, so time_s starts again from zero.
 """
 import sys
@@ -32,7 +32,8 @@ def log(path, port=None):
                     print(f"belt: {dev}, logging to {path}", flush=True)
                     while True:
                         cells = s.readline().decode("ascii", "replace").strip().split(",")
-                        if len(cells) >= 2 and cells[1].isdigit():  # not the header, not a line cut by the restart
+                        # not the header, not a line cut by the restart; A0 may carry decimals (a sketch that averages many readings)
+                        if len(cells) >= 2 and cells[1].replace(".", "", 1).isdigit():
                             f.write(f"{now_ms():.1f},{cells[0]},{cells[1]}\n")
                             f.flush()
             except serial.SerialException as e:

@@ -21,6 +21,8 @@ shinkokyu/
       tokens.css              デザイントークン（全画面共通）
       clock.js                ブラウザ側時刻同期 (export)
       metrics.js              指標計算 (export, ダッシュボードが使用。純関数)
+      rounds.js               2 回行う実験の回と課題文の決め方 (§1。純関数)
+      breaths.js              アプリが記録した呼吸と、その中の要確認区間 (radar/export.py の support と同じ規則。純関数)
     experiment/index.html, app.js, style.css    実験 (被験者用)
     dashboard/index.html, app.js, style.css     ビュー (研究者用)
 ```
@@ -41,6 +43,7 @@ URL: 実験 `http://localhost:8787/experiment/` / ダッシュボード `http://
 | GET | `/api/sessions` | – | `[{ sessionId, expId, participantId, startedAt, endedAt, eventCount }]` 新しい順 |
 | GET | `/api/sessions/:id` | – | `{ meta, events: [...] }` |
 
+- 2 回行う実験（`public/shared/rounds.js`）: experiments.json の項目が `"rounds": { "odd": [<1回目の課題文ID>, <2回目>], "even": [...] }` を持つと、実験画面の最初で「1回目 / 2回目」を選ばせ（毎回選ぶ。記憶しない）、参加者IDの末尾の数字の偶奇で課題文を決める（カウンターバランス）。セッションはその回の実験ID `<グループ>-<回>-<課題文ID>`（例 `tenki-1-kyotsu2025`）で作るので、回と課題文は sessionId・meta.expId・Supabase の exp_id にそのまま残る。`GET /api/experiments/<グループ>-<回>-<課題文ID>` は課題文の項目に `group` / `round` / `orderOf`（odd/even）を足したものを返す。グループ自体は課題文を持たないのでセッションは作れない（404）。末尾に数字の無い参加者IDは実験画面で止める。`tenki`: 奇数 = kyotsu2025（共通テスト 2025 第 1 問 高岡文章）→ kyotsu2026（2026 第 1 問 櫻井あすみ）、偶数 = その逆。どちらも 20 分で自動終了、レーダーの生データを送る（`raw`）。
 - 入力検証（信頼境界）: expId / participantId は `^[A-Za-z0-9_-]{1,64}$`、body 上限 5MB、:id はパストラバーサル不可（同じ正規表現 + 存在確認）。不正は 400。
 - 静的配信: `/` → `/experiment/` へリダイレクト。`public/` 配下のみ配信、`..` 拒否。Content-Type は拡張子から (html/js/css/json/svg)。
 
@@ -137,6 +140,7 @@ offsetFn(tLocal) → UTC ms（§3 の補正）。
 - 画面 = 100vh 固定・ページスクロール無し。上部バー（ブランド / セッション選択 / エクスポート / 全画面）。
 - **左半分**: 速度・停止率の2レーンタイムライン（縦いっぱい）。**左下**に主要指標（速度CPM・IKI中央値・KSPC・訂正率・誤り率。ユーザー指示で「迷い」表記は廃止、帯は「停止」「低速」）。注記行は出さない（同期不良時のみ警告）。
 - **右半分**: 入力の**リプレイ動画**。紙面に textAt(t) を描画し、キャレット点滅、IME 変換中の未確定文字は下線付きで表示。再生/一時停止・速度(1×/2×/4×/8×)・シークバー・現在時刻。
+- `breath` イベントのあるセッションでは 3 レーン目に呼吸 1 回ごとの長さを描き、要確認区間（`odd`: ほかに例のない呼吸、`uncounted`: 数えられなかった区間）を帯で示す。指標に呼吸数と要確認区間の割合を加える。
 - **同期**: 左グラフのクリック/ドラッグ → 右のリプレイがその時刻にシーク。再生中は左グラフ上の再生位置の縦線が動く。減速帯クリックでその区間の頭へシーク。
 - **一括エクスポート**: 全セッションを CSV 2 本でダウンロード（sessions.csv = セッション毎サマリ、events.csv = 全イベント + utc/ISO 列）。クライアント側で生成、サーバ変更なし。
 - <1100px では縦積み（グラフ → リプレイ）。
@@ -162,7 +166,7 @@ offsetFn(tLocal) → UTC ms（§3 の補正）。
 
 デスクトップアプリ（`radar/app`、Tauri: Rust + TS）と `radar/vitals.py` の 2 実装。チャープ設定は `radar/chirp.cfg` を共有し、推定方法・ファイル形式は同一。使い方は `radar/README.md`。
 
-- アプリ: Pages 版のサイト（§5.3）を同梱し、タイピング課題を別ウィンドウで開く。課題の `session_start` で `start {session, pageNow}` を呼び、アプリは自分の時計とページの時計（`pageNow`）の差を取って（`radar_*.json` の `clockOffsetMs`）、以後の時刻をページのローカル時刻で付ける。推定は `vital` / `breath` イベント（§4）としてページのイベント列に入るので、**時刻同期と保存はタイピングのセッションの 1 系統だけ**。アプリ内ではセッションをこの PC にも保存する: 「ドキュメント/shinkokyu-radar」に `typing_<sessionId>.json`（§2 と同形、書き換え）と `typing_<sessionId>.events.jsonl`（追記）、レーダーの生データ `radar_<sessionId>.*`。Supabase に届かないときは static モードに落として、送信なしで進む。最初の画面（向き合わせ）の線は、胸のビンの位相の変化をフレーム毎に積んだもの（`wave` イベント、毎秒 20 回。画面側でガウシアン平滑化と基線除去をかける。表示専用で記録しない）。数字と判定は 1 秒毎に更新し、信号の質（`quality`）を 3 本のバーと理由の 1 行（`quality_why`）で出す。レーダーの記録は課題のスタートから終了まで途切れない。そこで測ったときは `radar_<UTC stamp>.*` に、この PC の時計（同期なし）で保存する。
+- アプリ: Pages 版のサイト（§5.3）を同梱し、タイピング課題を別ウィンドウで開く。課題の `session_start` で `start {session, pageNow}` を呼び、アプリは自分の時計とページの時計（`pageNow`）の差を取って（`radar_*.json` の `clockOffsetMs`）、以後の時刻をページのローカル時刻で付ける。推定は `vital` / `breath` イベント（§4）としてページのイベント列に入るので、**時刻同期と保存はタイピングのセッションの 1 系統だけ**。アプリ内ではセッションをこの PC にも保存する: 「ドキュメント/shinkokyu-radar」に `typing_<sessionId>.json`（§2 と同形、書き換え）と `typing_<sessionId>.events.jsonl`（追記）、レーダーの生データ `radar_<sessionId>.*`。Supabase に届かないときは static モードに落として、送信なしで進む。最初の画面（向き合わせ）の線は、胸のビンの位相の変化をフレーム毎に積んだもの（`wave` イベント、毎秒 20 回。画面側でガウシアン平滑化と基線除去をかける。表示専用で記録しない）。数字と判定は 1 秒毎に更新し、信号の質（`quality`）を 3 本のバーと理由の 1 行（`quality_why`）で出す。レーダーの記録は課題のスタートから終了まで途切れない。実験定義に `"raw": true` がある実験（`full-experiment`）では、課題が `start` に `upload: true` を渡し、アプリは記録の全フレームを Supabase Storage のバケット `radar` に送る（1 分ぶん = 2,486,400 バイトずつ gzip して `<記録名>/<バイト位置 12 桁>.bin.gz`、記録が終わったら `<記録名>/meta.json`。安静の記録は `rest/<UTC 日時>.json` と、その間の記録）。どこまで送ったかは PC の `radar_<記録名>.up` に残り、送信は最初の画面が行う。`radar/fetch.py` が元の形に戻す。そこで測ったときは `radar_<UTC stamp>.*` に、この PC の時計（同期なし）で保存する。
 - `vitals.py`: 単独記録。下記の「時刻」のとおり自分で同期する。
 
 - 機材: PTM RFR79ITR34-30U（TI IWR1843、mmWave SDK 3.5 標準デモ FW、FT4232H: チャネル A = CLI 115200bps / B = データ 921600bps）。77.0–80.82GHz、1TX/4RX、64 距離ビン（約 4.8cm）、40 フレーム/秒（位相が折り返さない上限 38mm/s）。1 フレーム = 0.75ms 間隔の 16 チャープ（12ms）で、その和（ゼロドップラー）を使うため約 8cm/s より速い動き（打鍵中の手・腕）は打ち消される。

@@ -269,6 +269,42 @@ listen<Live>("live", ({ payload: e }) => {
   }
 });
 
+// The raw frames of a real experiment go to the server too, a minute at a time, while they are recorded and after
+// (the app says which piece is next and remembers what went: upload.rs). Nothing is lost when the network is: the
+// recording is on this PC first, and what did not go is sent the next time the app runs with a connection.
+const up = el("up");
+async function sendRaw() {
+  const config = "./site/shared/config.js"; // the typing site's own; a variable, so the compiler leaves the path alone
+  const { SUPABASE } = (await import(config)) as { SUPABASE: { url: string; key: string } };
+  if (!SUPABASE.url) return;
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  for (let failed = false; ; ) {
+    let wait = 5000;
+    try {
+      const next = await invoke<{ key: string | null; left: number }>("upload_next");
+      up.textContent = next.left > 0 ? `未送信 ${Math.max(1, Math.round(next.left / 1e6))} MB${failed ? "（サーバーに届いていません）" : ""}` : "";
+      if (next.key) {
+        const raw = await invoke<ArrayBuffer>("upload_read", { key: next.key });
+        const frames = next.key.endsWith(".bin"); // frames are gzipped on the way: about 7 tenths of their size
+        const body = frames ? await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer() : raw;
+        const r = await fetch(`${SUPABASE.url.replace(/\/+$/, "")}/storage/v1/object/radar/${next.key}${frames ? ".gz" : ""}`, {
+          method: "POST", headers: { apikey: SUPABASE.key, "Content-Type": "application/octet-stream" }, body,
+        });
+        // a piece that is already there (sent, but the answer was lost) counts as sent: the server says 409, inside a 400
+        const there = !r.ok && /"409"|Duplicate/.test(await r.text());
+        failed = !(r.ok || there);
+        if (!failed) await invoke("upload_done", { key: next.key });
+        wait = failed ? 30000 : 0;
+      }
+    } catch {
+      failed = true;
+      wait = 30000;
+    }
+    await pause(wait);
+  }
+}
+sendRaw();
+
 listen<Stopped>("stopped", ({ payload }) => {
   reset();
   if (payload.error) note.textContent = payload.error; // otherwise the line stays: what the stopwatch timed

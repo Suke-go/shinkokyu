@@ -94,6 +94,11 @@ input[type=range]::-moz-range-thumb { width: 8px; height: 8px; border-radius: 50
 .warm { fill: var(--ink-3); fill-opacity: .12; }
 .band-hesitation { fill: var(--warn-soft); fill-opacity: .8; }
 .band-slow { fill: var(--ink-3); fill-opacity: .14; }
+/* breaths the radar app logged: orange where a breath is unlike the rest of its session, grey where none was counted */
+.breath { stroke: var(--ink-2); stroke-width: 2.5; stroke-linecap: round; }
+.breath.odd { stroke: var(--warn); }
+.band-odd { fill: var(--warn-soft); fill-opacity: .8; }
+.band-uncounted { fill: var(--ink-3); fill-opacity: .14; }
 .chip { fill: var(--paper); stroke: var(--line); }
 .chip-text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
 .chip-text.h { fill: var(--warn); }

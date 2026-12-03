@@ -61,3 +61,13 @@ create policy test_syncs_insert on syncs for insert to anon, authenticated with 
 grant select, insert on sessions, events, syncs to anon, authenticated;
 grant update on sessions to anon, authenticated;
 grant usage, select on sequence syncs_id_seq to anon, authenticated;
+
+-- Raw radar frames. The desktop app sends them for experiments marked "raw" in server/experiments.json, as gzipped
+-- pieces of a minute each (<recording>/<byte offset>.bin.gz, then <recording>/meta.json), and the resting
+-- measurements as rest/<stamp>.json. radar/fetch.py puts them back together. Free plan: 1 GB in all, about 1.7 MB
+-- a minute of recording. TEST PHASE as above: anyone with the publishable key can read and add (not change or delete).
+insert into storage.buckets (id, name, public) values ('radar', 'radar', false) on conflict (id) do nothing;
+drop policy if exists test_radar_select on storage.objects;
+drop policy if exists test_radar_insert on storage.objects;
+create policy test_radar_select on storage.objects for select to anon, authenticated using (bucket_id = 'radar');
+create policy test_radar_insert on storage.objects for insert to anon, authenticated with check (bucket_id = 'radar');

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sntpSync, serverNow, getSntp } from './sntp.js';
+import { resolveExperiment } from '../public/shared/rounds.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -92,15 +93,15 @@ async function api(req, res, p, t1) {
   if (m === 'GET' && (r = p.match(/^\/api\/experiments\/([^/]+)$/))) {
     const expId = decode(r[1]);
     if (!ID_RE.test(expId)) throw bad('invalid expId');
-    const all = await experiments();
-    if (!Object.hasOwn(all, expId)) throw new HttpError(404, 'unknown experiment');
-    return json(res, 200, { expId, ...all[expId] });
+    const e = resolveExperiment(await experiments(), expId);
+    if (!e) throw new HttpError(404, 'unknown experiment');
+    return json(res, 200, { expId, ...e });
   }
   if (p === '/api/sessions' && m === 'POST') {
     const b = await readJson(req);
     if (!isObj(b) || !ID_RE.test(b.expId) || !ID_RE.test(b.participantId)) throw bad('invalid expId/participantId');
-    const all = await experiments();
-    if (!Object.hasOwn(all, b.expId)) throw new HttpError(404, 'unknown experiment');
+    const e = resolveExperiment(await experiments(), b.expId);
+    if (!e || typeof e.text !== 'string') throw new HttpError(404, 'unknown experiment');
     const createdAt = serverNow();
     const base = `${b.expId}_${b.participantId}_${stamp(createdAt)}`;
     await fs.mkdir(DATA, { recursive: true });
@@ -108,7 +109,7 @@ async function api(req, res, p, t1) {
     for (let i = 2; ; i++) { // same participant twice in one second: never overwrite
       const meta = {
         sessionId, expId: b.expId, participantId: b.participantId, createdAt, startedAt: null, endedAt: null,
-        sourceText: all[b.expId].text, finalText: null, userAgent: String(req.headers['user-agent'] || ''),
+        sourceText: e.text, finalText: null, userAgent: String(req.headers['user-agent'] || ''),
         serverSntp: clockView(), syncs: [], eventCount: 0, batches: [],
       };
       try {

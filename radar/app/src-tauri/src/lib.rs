@@ -1,5 +1,6 @@
 pub mod breathing;
 pub mod radar;
+pub mod upload;
 pub mod vitals;
 
 use radar::{Chirp, Fail, Parser, N_ANT};
@@ -244,6 +245,8 @@ fn quality(snr_db: f64, present: bool, b: &breathing::Out) -> (u8, &'static str)
 
 struct Running {
     session_id: Option<String>,
+    /// the recording's name: radar_<name>.*
+    name: String,
     stop: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<()>,
 }
@@ -272,9 +275,9 @@ fn valid_session_id(id: &str) -> bool {
 
 /// Records into Documents/shinkokyu-radar. With a typing session and that page's current clock
 /// reading: radar_<session>.*, stamped on the page's clock. Without (the aiming screen):
-/// radar_<UTC stamp>.*, stamped on this PC's clock.
+/// radar_<UTC stamp>.*, stamped on this PC's clock. `upload`: the raw frames go to the server too.
 #[tauri::command(async)]
-fn start(app: tauri::AppHandle, state: tauri::State<AppState>, session: Option<String>, page_now: Option<f64>) -> Result<(), String> {
+fn start(app: tauri::AppHandle, state: tauri::State<AppState>, session: Option<String>, page_now: Option<f64>, upload: Option<bool>) -> Result<(), String> {
     let clock = Clock::new();
     let clock_offset_ms = page_now.map_or(0.0, |p| p - clock.now_ms()); // taken first: the IPC delay is under a millisecond
     let mut running = state.0.lock().unwrap();
@@ -293,6 +296,9 @@ fn start(app: tauri::AppHandle, state: tauri::State<AppState>, session: Option<S
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let name = session.clone().unwrap_or_else(|| utc_stamp(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()));
     let stem = Some(dir.join(format!("radar_{name}")));
+    if upload == Some(true) {
+        upload::mark(&dir, &name).map_err(|e| e.to_string())?;
+    }
     let opts = Options { clock, clock_offset_ms, session_id: session.clone(), stem };
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
@@ -303,7 +309,7 @@ fn start(app: tauri::AppHandle, state: tauri::State<AppState>, session: Option<S
         let result = measure(&opts, &flag, &emit);
         emit("stopped", json!({ "error": result.err(), "session": opts.session_id }));
     });
-    *running = Some(Running { session_id: session, stop, thread });
+    *running = Some(Running { session_id: session, name, stop, thread });
     Ok(())
 }
 
@@ -330,11 +336,17 @@ fn save_typing(app: tauri::AppHandle, session: String, name: String, text: Strin
     Ok(dir.display().to_string())
 }
 
+/// The recording being made right now, if any.
+fn live(state: &tauri::State<AppState>) -> Option<String> {
+    state.0.lock().unwrap().as_ref().filter(|r| !r.thread.is_finished()).map(|r| r.name.clone())
+}
+
 /// Keeps a resting measurement timed with the stopwatch on the first screen: rest_<UTC stamp>.json, holding when the
 /// stopwatch ran (ms, this PC's clock: the clock of the radar recording made meanwhile) and what was counted.
+/// The recording it was timed in is the participant's resting data, so that goes to the server with it.
 /// Returns the folder.
 #[tauri::command(async)]
-fn save_rest(app: tauri::AppHandle, text: String) -> Result<String, String> {
+fn save_rest(app: tauri::AppHandle, state: tauri::State<AppState>, text: String) -> Result<String, String> {
     if text.len() > 1 << 16 || serde_json::from_str::<Value>(&text).is_err() {
         return Err("invalid rest record".into());
     }
@@ -342,13 +354,35 @@ fn save_rest(app: tauri::AppHandle, text: String) -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stamp = utc_stamp(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs());
     std::fs::write(dir.join(format!("rest_{stamp}.json")), text).map_err(|e| e.to_string())?;
+    if let Some(name) = live(&state) {
+        upload::mark(&dir, &name).map_err(|e| e.to_string())?;
+    }
     Ok(dir.display().to_string())
+}
+
+/// The next piece of the recordings to send to the server (see upload.rs) and how many bytes of frames wait.
+#[tauri::command(async)]
+fn upload_next(app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<Value, String> {
+    let dir = app.path().document_dir().map_err(|e| e.to_string())?.join("shinkokyu-radar");
+    Ok(json!({ "key": upload::next(&dir, live(&state).as_deref()), "left": upload::left(&dir) }))
+}
+
+#[tauri::command(async)]
+fn upload_read(app: tauri::AppHandle, key: String) -> Result<tauri::ipc::Response, String> {
+    let dir = app.path().document_dir().map_err(|e| e.to_string())?.join("shinkokyu-radar");
+    upload::read(&dir, &key).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn upload_done(app: tauri::AppHandle, key: String) -> Result<(), String> {
+    let dir = app.path().document_dir().map_err(|e| e.to_string())?.join("shinkokyu-radar");
+    upload::done(&dir, &key).map_err(|e| e.to_string())
 }
 
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![start, stop, save_typing, save_rest])
+        .invoke_handler(tauri::generate_handler![start, stop, save_typing, save_rest, upload_next, upload_read, upload_done])
         .build(tauri::generate_context!())
         .expect("failed to start")
         .run(|app, event| {

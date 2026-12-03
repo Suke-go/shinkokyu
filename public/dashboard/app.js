@@ -2,12 +2,13 @@ import { computeTimeline, makeReplayer, PARAMS } from '../shared/metrics.js';
 import { makeOffsetFn } from '../shared/clock.js';
 import { listSessions, getSession, MODE } from '../shared/backend.js';
 import { csvRow, exportSession, SESSION_HEADER, EVENT_HEADER } from './export.js';
+import { breathsOf, suspicious, SUPPORT_MIN } from '../shared/breaths.js';
 
 const $ = (id) => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
 const M = { L: 52, R: 20, T: 28, B: 26, GAP: 14 };
 const SPEEDS = [1, 2, 4, 8];
-let S = null; // current session: { meta, events, off, tl, rp, T0, T1, t }
+let S = null; // current session: { meta, events, off, tl, rp, T0, T1, t, br (breaths the radar app logged), sus (their support and the suspicious stretches) }
 let G = null; // chart geometry of the last draw
 let playing = false, speed = 1, lastFrame = 0, loadSeq = 0;
 
@@ -148,7 +149,8 @@ async function load(id, seekSec) {
     let T0 = events.length ? off(events[0].t) : 0, T1 = events.length ? off(events[events.length - 1].t) : 1;
     if (tl.points.length) { T0 = Math.min(T0, tl.points[0].t); T1 = Math.max(T1, tl.points[tl.points.length - 1].t); }
     if (T1 <= T0) T1 = T0 + PARAMS.STEP; // single-point session: avoid divide by zero
-    S = { meta, events, off, tl, rp: makeReplayer(events, off), T0, T1, t: T0 };
+    const br = breathsOf(events, off).filter((b) => b.t1 >= T0 && b.t0 <= T1);
+    S = { meta, events, off, tl, rp: makeReplayer(events, off), T0, T1, t: T0, br, sus: suspicious(br) };
     hero(); figs();
     $('seek').max = T1 - T0;
     shown = null;
@@ -181,7 +183,18 @@ function figs() {
     f(sm.ikiMedianMs == null ? null : Math.round(sm.ikiMedianMs), 'ms', 'IKI 中央値') +
     f(sm.kspc?.toFixed(2), '', 'KSPC') +
     f(sm.correctionRate?.toFixed(1), '%', '訂正率') +
-    f(sm.errorRate?.toFixed(1), '%', sm.errorPrefix ? '誤り率 (途中まで)' : '誤り率');
+    f(sm.errorRate?.toFixed(1), '%', sm.errorPrefix ? '誤り率 (途中まで)' : '誤り率') +
+    breathFigs(f);
+}
+
+// breathing, where the radar app logged it: breaths a minute (from the median length), and how much of the session
+// lies in stretches that need a second look
+function breathFigs(f) {
+  const { br, sus, T0, T1 } = S;
+  if (!br.length) return '';
+  const p = br.map((b) => b.period).sort((a, b) => a - b), med = (p[(p.length - 1) >> 1] + p[p.length >> 1]) / 2;
+  const share = sus.spans.reduce((a, s) => a + s.t1 - s.t0, 0) / (T1 - T0);
+  return f((60 / med).toFixed(1), '回/分', '呼吸') + f(Math.round(100 * share), '%', '呼吸の要確認区間');
 }
 
 // ---------- chart ----------
@@ -192,8 +205,9 @@ function draw() {
   box.replaceChildren();
   G = null;
   if (!pts.length) return;
-  const inner = H - M.T - M.B - M.GAP, h1 = Math.round(inner * 0.6), h2 = inner - h1;
-  const y1 = M.T, y2 = M.T + h1 + M.GAP, yEnd = y2 + h2, pw = W - M.L - M.R;
+  const br = S.br, lanes = br.length ? 3 : 2; // a third lane where the radar app logged breaths
+  const inner = H - M.T - M.B - M.GAP * (lanes - 1), h1 = Math.round(inner * (br.length ? 0.44 : 0.6)), h2 = br.length ? Math.round(inner * 0.22) : inner - h1, h3 = inner - h1 - h2;
+  const y1 = M.T, y2 = M.T + h1 + M.GAP, yTyping = y2 + h2, y3 = yTyping + M.GAP, yEnd = br.length ? y3 + h3 : yTyping, pw = W - M.L - M.R;
   const x = (t) => M.L + ((t - T0) / (T1 - T0)) * pw;
 
   const svg = mk('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img' }, box);
@@ -217,7 +231,7 @@ function draw() {
   let chipEnd = -1;
   for (const s of tl.segments) {
     const a = x(s.t0), b = x(s.t1), hes = s.kind === 'hesitation';
-    mk('rect', { class: hes ? 'band-hesitation' : 'band-slow', x: a, y: y1, width: b - a, height: yEnd - y1 }, svg);
+    mk('rect', { class: hes ? 'band-hesitation' : 'band-slow', x: a, y: y1, width: b - a, height: yTyping - y1 }, svg);
     const label = `${hes ? '停止' : '低速'} ${Math.round((s.t1 - s.t0) / 1000)}s`, cw = label.length * 11 + 14;
     const cx = Math.min(Math.max((a + b) / 2 - cw / 2, M.L), M.L + pw - cw);
     if (cx > chipEnd) {
@@ -252,6 +266,20 @@ function draw() {
     const px = Math.min(Math.max(wend ? x(wend.t) + 8 : M.L + 8, M.L + 8), M.L + pw - w);
     mk('rect', { class: 'pill', x: px, y: yb - 9, width: w, height: 18, rx: 9 }, svg);
     mk('text', { class: 'tick', x: px + w / 2, y: yb + 4, 'text-anchor': 'middle' }, svg, label);
+  }
+
+  if (br.length) { // each breath a stroke from its start to its end, as high as it was long; marked where it needs a second look
+    const top3 = Math.max(4, 2 * Math.ceil(Math.max(...br.map((b) => b.period)) / 2)), ys3 = (v) => y3 + h3 - (v / top3) * h3;
+    for (const s of S.sus.spans) mk('rect', { class: 'band-' + s.kind, x: x(s.t0), y: y3, width: Math.max(x(s.t1) - x(s.t0), 1), height: h3 }, svg);
+    for (const v of [0, top3 / 2, top3]) {
+      mk('line', { class: v === 0 ? 'ax' : 'grid', x1: M.L, x2: M.L + pw, y1: ys3(v), y2: ys3(v) }, svg);
+      mk('text', { class: 'tick', x: M.L - 8, y: ys3(v) + 4, 'text-anchor': 'end' }, svg, v + '秒');
+    }
+    mk('text', { class: 'lane-title', x: M.L + 8, y: y3 + 14 }, svg, '呼吸 1 回の長さ' + (S.sus.spans.length ? '（色つき = 要確認）' : ''));
+    br.forEach((b, i) => {
+      const odd = S.sus.support[i] != null && S.sus.support[i] < SUPPORT_MIN, a = x(b.t0) + 0.5;
+      mk('line', { class: 'breath' + (odd ? ' odd' : ''), x1: a, x2: Math.max(x(b.t1) - 0.5, a + 1), y1: ys3(b.period), y2: ys3(b.period) }, svg);
+    });
   }
 
   const spanS = (T1 - T0) / 1000;
@@ -295,7 +323,9 @@ function hover(t) {
   const pts = S.tl.points, i = Math.round((t - pts[0].t) / PARAMS.STEP), p = pts[i];
   const cx = G.x(t);
   G.cross.setAttribute('x1', cx); G.cross.setAttribute('x2', cx); G.cross.setAttribute('visibility', 'visible');
-  tip.textContent = p ? `${fmt(t - S.T0)}  ·  ${Math.round(p.cpm)} CPM  ·  停止 ${Math.round(p.pr * 100)}%` : fmt(t - S.T0);
+  const b = S.br.find((q) => t >= q.t0 && t < q.t1), sp = S.sus.spans.find((q) => t >= q.t0 && t < q.t1);
+  const breath = (b ? `  ·  呼吸 ${b.period.toFixed(1)} 秒` : '') + (sp ? `  ·  ${sp.kind === 'odd' ? 'ほかに例のない呼吸' : '呼吸を数えられなかった区間'}` : '');
+  tip.textContent = (p ? `${fmt(t - S.T0)}  ·  ${Math.round(p.cpm)} CPM  ·  停止 ${Math.round(p.pr * 100)}%` : fmt(t - S.T0)) + breath;
   tip.hidden = false;
   const box = $('chart'), w = tip.offsetWidth;
   tip.style.left = box.offsetLeft + Math.min(Math.max(cx - w / 2, M.L), G.W - w - 4) + 'px';

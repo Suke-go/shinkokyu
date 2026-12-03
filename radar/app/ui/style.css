@@ -23,6 +23,9 @@ header { justify-self: stretch; display: flex; justify-content: space-between; a
 .base button { width: 1.5em; aspect-ratio: 1; padding: 0; border-radius: 50%; background: none; color: inherit; font: inherit; line-height: 1; }
 .base button:hover { color: var(--ink); }
 
+/* raw frames still to go to the server; empty when all went */
+#up { margin: 0 auto 0 1.2em; font-size: clamp(11px, 2.4vmin, 14px); color: var(--mid); }
+
 /* signal quality, like reception bars; the line under them says what is missing */
 .bars { display: flex; align-items: flex-end; gap: 3px; height: clamp(14px, 4vmin, 28px); }
 .bars i { width: clamp(4px, 1.1vmin, 8px); border-radius: 2px; background: var(--soft); }
